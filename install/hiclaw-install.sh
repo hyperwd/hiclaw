@@ -276,8 +276,10 @@ msg() {
         "llm.provider.alibaba.en") text="  1) Alibaba Cloud Bailian  - Recommended for Chinese users" ;;
         "llm.provider.openai_compat.zh") text="  2) OpenAI 兼容 API  - 自定义 Base URL（OpenAI、DeepSeek 等）" ;;
         "llm.provider.openai_compat.en") text="  2) OpenAI-compatible API  - Custom Base URL (OpenAI, DeepSeek, etc.)" ;;
-        "llm.provider.select.zh") text="选择提供商 [1/2]" ;;
-        "llm.provider.select.en") text="Select provider [1/2]" ;;
+        "llm.provider.anthropic-message.zh") text="  3) Anthropic 原生格式  - 使用 Anthropic Messages API（支持 Claude）" ;;
+        "llm.provider.anthropic-message.en") text="  3) Anthropic Native Format - Anthropic Messages API (Claude support)" ;;
+        "llm.provider.select.zh") text="选择提供商 [1/2/3]" ;;
+        "llm.provider.select.en") text="Select provider [1/2/3]" ;;
         "llm.alibaba.models_title.zh") text="选择百炼模型系列:" ;;
         "llm.alibaba.models_title.en") text="Select Bailian model series:" ;;
         "llm.alibaba.model.codingplan.zh") text="  1) CodingPlan  - 专为编程任务优化（推荐）" ;;
@@ -312,6 +314,26 @@ msg() {
         "llm.openai.model_prompt.en") text="Default Model ID [gpt-4o]" ;;
         "llm.openai.base_url_label.zh") text="  Base URL: %s" ;;
         "llm.openai.base_url_label.en") text="  Base URL: %s" ;;
+        "llm.provider.selected_anthropic-message.zh") text="已选择 Anthropic 原生格式" ;;
+        "llm.provider.selected_anthropic-message.en") text="Anthropic Native Format selected" ;;
+        "llm.anthropic.base_url_prompt.zh") text="Anthropic API Base URL（例如 https://api.anthropic.com）" ;;
+        "llm.anthropic.base_url_prompt.en") text="Anthropic API Base URL (e.g., https://api.anthropic.com)" ;;
+        "llm.anthropic.base_url_label.zh") text="  Base URL: %s" ;;
+        "llm.anthropic.base_url_label.en") text="  Base URL: %s" ;;
+        "llm.anthropic.model_prompt.zh") text="默认模型 ID [claude-sonnet-4-5-20250929]" ;;
+        "llm.anthropic.model_prompt.en") text="Default Model ID [claude-sonnet-4-5-20250929]" ;;
+        "llm.anthropic.test_success.zh") text="✅ Anthropic API 连通性测试成功" ;;
+        "llm.anthropic.test_success.en") text="✅ Anthropic API connectivity test successful" ;;
+        "llm.anthropic.test_fail.zh") text="❌ Anthropic API 连通性测试失败，请检查 Base URL、API Key 和模型 ID" ;;
+        "llm.anthropic.test_fail.en") text="❌ Anthropic API connectivity test failed, please check Base URL, API Key, and Model ID" ;;
+        "llm.anthropic.test.testing.zh") text="正在测试 Anthropic API 连通性..." ;;
+        "llm.anthropic.test.testing.en") text="Testing Anthropic API connectivity..." ;;
+        "llm.anthropic.test.no_curl.zh") text="⚠️  未找到 curl，跳过连通性测试" ;;
+        "llm.anthropic.test.no_curl.en") text="⚠️  curl not found, skipping connectivity test" ;;
+        "llm.anthropic.test.confirm.zh") text="是否继续安装？[y/N]" ;;
+        "llm.anthropic.test.confirm.en") text="Continue installation? [y/N]" ;;
+        "llm.anthropic.test.aborted.zh") text="安装已取消" ;;
+        "llm.anthropic.test.aborted.en") text="Installation aborted" ;;
         # --- Admin Credentials ---
         "admin.title.zh") text="--- 管理员凭据 ---" ;;
         "admin.title.en") text="--- Admin Credentials ---" ;;
@@ -913,8 +935,70 @@ prompt_optional() {
     eval "export ${var_name}='${value}'"
 }
 
+# Read a value interactively with default value support
+# Usage: read_with_default VAR_NAME "prompt_key" "default_value"
+# Skips if env var is already set. In non-interactive/quickstart mode, uses default.
+read_with_default() {
+    local var_name="$1"
+    local prompt_key="$2"
+    local default_value="$3"
+
+    # If the variable is already set in the environment, use it silently
+    eval "local current_value=\"\${${var_name}}\""
+    if [ -n "${current_value}" ]; then
+        log "  $(msg prompt.preset "${var_name}")"
+        return
+    fi
+
+    # Non-interactive or quickstart: use default
+    if [ "${HICLAW_NON_INTERACTIVE}" = "1" ] || [ "${HICLAW_QUICKSTART}" = "1" ]; then
+        eval "export ${var_name}='${default_value}'"
+        log "  $(msg prompt.default "${var_name}" "${default_value}")"
+        return
+    fi
+
+    # Interactive mode: read user input and apply default if empty
+    echo ""
+    read -p "$(msg "${prompt_key}"): " input_value
+    eval "export ${var_name}=\"\${input_value:-${default_value}}\""
+}
+
 generate_key() {
     openssl rand -hex 32
+}
+
+# Common LLM provider configuration logic
+# Usage: configure_llm_common provider base_url_prompt base_url_default model_prompt model_default base_url_var [test_function]
+configure_llm_common() {
+    local provider="$1"
+    local base_url_prompt="$2"
+    local base_url_default="$3"
+    local model_prompt="$4"
+    local model_default="$5"
+    local base_url_var="$6"
+    local test_function="${7:-test_llm_connectivity}"
+
+    # Set provider
+    export HICLAW_LLM_PROVIDER="${provider}"
+    log "$(msg "llm.provider.selected_${provider}" "${provider}")"
+
+    # Configure Base URL using read_with_default
+    eval "read_with_default ${base_url_var} \"${base_url_prompt}\" \"${base_url_default}\""
+
+    # Configure model using read_with_default
+    read_with_default HICLAW_DEFAULT_MODEL "${model_prompt}" "${model_default}"
+
+    # Log configuration
+    eval "local base_url_value=\"\$${base_url_var}\""
+    log "  $(msg "llm.${provider}.base_url_label" "${base_url_value}")"
+    log "  $(msg llm.model.label "${HICLAW_DEFAULT_MODEL}")"
+    log ""
+
+    # Prompt for API Key
+    prompt HICLAW_LLM_API_KEY "$(msg llm.apikey_prompt)" "" "true"
+
+    # Test connectivity
+    eval "${test_function} \"\${${base_url_var}}\" \"\${HICLAW_LLM_API_KEY}\" \"\${HICLAW_DEFAULT_MODEL}\""
 }
 
 # Detect container runtime socket on the host
@@ -1234,6 +1318,7 @@ install_manager() {
         echo "$(msg llm.providers_title)"
         echo "$(msg llm.provider.alibaba)"
         echo "$(msg llm.provider.openai_compat)"
+        echo "$(msg llm.provider.anthropic-message)"
         echo ""
         if [ "${HICLAW_QUICKSTART}" = "1" ]; then
             read -p "$(msg llm.provider.select) [1]: " PROVIDER_CHOICE
@@ -1321,17 +1406,24 @@ install_manager() {
                 fi
                 ;;
             2|openai-compat)
-                HICLAW_LLM_PROVIDER="openai-compat"
-                log "$(msg llm.provider.selected_openai "${HICLAW_LLM_PROVIDER}")"
-                echo ""
-                read -p "$(msg llm.openai.base_url_prompt): " HICLAW_OPENAI_BASE_URL
-                read -p "$(msg llm.openai.model_prompt): " HICLAW_DEFAULT_MODEL
-                HICLAW_DEFAULT_MODEL="${HICLAW_DEFAULT_MODEL:-gpt-4o}"
-                log "$(msg llm.openai.base_url_label "${HICLAW_OPENAI_BASE_URL}")"
-                log "$(msg llm.model.label "${HICLAW_DEFAULT_MODEL}")"
-                log ""
-                prompt HICLAW_LLM_API_KEY "$(msg llm.apikey_prompt)" "" "true"
-                test_llm_connectivity "${HICLAW_OPENAI_BASE_URL}" "${HICLAW_LLM_API_KEY}" "${HICLAW_DEFAULT_MODEL}"
+                configure_llm_common \
+                    "openai-compat" \
+                    "llm.openai.base_url_prompt" \
+                    "https://api.openai.com/v1" \
+                    "llm.openai.model_prompt" \
+                    "gpt-4o" \
+                    "HICLAW_OPENAI_BASE_URL" \
+                    "test_llm_connectivity"
+                ;;
+            3|anthropic-message)
+                configure_llm_common \
+                    "anthropic-message" \
+                    "llm.anthropic.base_url_prompt" \
+                    "https://api.anthropic.com" \
+                    "llm.anthropic.model_prompt" \
+                    "claude-sonnet-4-5-20250929" \
+                    "HICLAW_ANTHROPIC_BASE_URL" \
+                    "test_anthropic_connectivity"
                 ;;
             *)
                 log "$(msg llm.provider.invalid)"
@@ -1508,6 +1600,7 @@ HICLAW_LLM_PROVIDER=${HICLAW_LLM_PROVIDER}
 HICLAW_DEFAULT_MODEL=${HICLAW_DEFAULT_MODEL}
 HICLAW_LLM_API_KEY=${HICLAW_LLM_API_KEY}
 HICLAW_OPENAI_BASE_URL=${HICLAW_OPENAI_BASE_URL:-}
+HICLAW_ANTHROPIC_BASE_URL=${HICLAW_ANTHROPIC_BASE_URL:-}
 
 # Admin
 HICLAW_ADMIN_USER=${HICLAW_ADMIN_USER}
@@ -1857,6 +1950,48 @@ test_llm_connectivity() {
             read -p "$(msg llm.openai.test.confirm)" _confirm
             if [ "${_confirm}" != "y" ] && [ "${_confirm}" != "Y" ]; then
                 log "$(msg llm.openai.test.aborted)"
+                exit 1
+            fi
+        fi
+    fi
+}
+
+# Test Anthropic API connectivity
+test_anthropic_connectivity() {
+    local base_url="$1"
+    local api_key="$2"
+    local model="$3"
+
+    if ! command -v curl >/dev/null 2>&1; then
+        echo -e "\033[33m$(msg llm.anthropic.test.no_curl)\033[0m"
+        return
+    fi
+
+    log "$(msg llm.anthropic.test.testing)"
+    local _body _http_code _tmpfile
+    _tmpfile=$(mktemp)
+    _http_code=$(curl -s -o "${_tmpfile}" -w "%{http_code}" \
+        -X POST "${base_url%/}/v1/messages" \
+        -H "x-api-key: ${api_key}" \
+        -H "anthropic-version: 2023-06-01" \
+        -H "content-type: application/json" \
+        -H "User-Agent: HiClaw/${HICLAW_VERSION:-latest}" \
+        --max-time 30 \
+        -d "{\"model\":\"${model}\",\"max_tokens\":16,\"messages\":[{\"role\":\"user\",\"content\":\"Hi\"}]}" \
+        2>/dev/null)
+    _body=$(cat "${_tmpfile}")
+    rm -f "${_tmpfile}"
+
+    if [ "${_http_code}" = "200" ] || [ "${_http_code}" = "201" ]; then
+        log "$(msg llm.anthropic.test_success)"
+    else
+        echo -e "\033[33m$(msg llm.anthropic.test_fail)\033[0m"
+        echo -e "\033[33mHTTP ${_http_code}: ${_body}\033[0m"
+        if [ "${HICLAW_NON_INTERACTIVE}" != "1" ]; then
+            local _confirm
+            read -p "$(msg llm.anthropic.test.confirm) " _confirm
+            if [ "${_confirm}" != "y" ] && [ "${_confirm}" != "Y" ]; then
+                log "$(msg llm.anthropic.test.aborted)"
                 exit 1
             fi
         fi
